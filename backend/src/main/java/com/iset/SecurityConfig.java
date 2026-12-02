@@ -4,6 +4,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
+import java.util.Locale;
 
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
@@ -13,6 +14,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -20,16 +22,19 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.jwt.*;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
-import java.util.Locale;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
+
 @Configuration
 public class SecurityConfig {
 
@@ -42,10 +47,11 @@ public class SecurityConfig {
 
     @Bean
     UserDetailsService comptes(
-            JdbcTemplate db,
-            PasswordEncoder encoder,
-            @Value("${buscampus.auth.student-password}") String studentPassword,
-            @Value("${buscampus.auth.admin-password}") String adminPassword) {
+        JdbcTemplate db,
+        PasswordEncoder encoder,
+        @Value("${buscampus.auth.student-password}") String studentPassword,
+        @Value("${buscampus.auth.admin-password}") String adminPassword
+    ) {
         var etudiant = User.withUsername("etudiant")
             .password(encoder.encode(studentPassword))
             .roles("ETUDIANT")
@@ -67,18 +73,22 @@ public class SecurityConfig {
 
             return db.query(
                 "SELECT username, password_hash FROM compte_etudiant WHERE username = ?",
-                (rs, ligne) -> User.withUsername(rs.getString("username"))
+                (rs, index) -> User.withUsername(rs.getString("username"))
                     .password(rs.getString("password_hash"))
                     .roles("ETUDIANT")
                     .build(),
                 username
-            ).stream().findFirst()
-             .orElseThrow(() -> new UsernameNotFoundException("Compte introuvable"));
-        };    }
+            ).stream().findFirst().orElseThrow(() ->
+                new UsernameNotFoundException("Compte introuvable.")
+            );
+        };
+    }
 
     @Bean
     AuthenticationManager authenticationManager(
-            UserDetailsService comptes, PasswordEncoder encoder) {
+        UserDetailsService comptes,
+        PasswordEncoder encoder
+    ) {
         var provider = new DaoAuthenticationProvider(comptes);
         provider.setPasswordEncoder(encoder);
         return new ProviderManager(provider);
@@ -97,7 +107,9 @@ public class SecurityConfig {
             .privateKey((RSAPrivateKey) keys.getPrivate())
             .build();
 
-        return new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(rsa)));
+        return new NimbusJwtEncoder(
+            new ImmutableJWKSet<>(new JWKSet(rsa))
+        );
     }
 
     @Bean
@@ -106,7 +118,9 @@ public class SecurityConfig {
             .withPublicKey((RSAPublicKey) keys.getPublic())
             .build();
 
-        decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(ISSUER));
+        decoder.setJwtValidator(
+            JwtValidators.createDefaultWithIssuer(ISSUER)
+        );
         return decoder;
     }
 
@@ -120,17 +134,28 @@ public class SecurityConfig {
         converter.setJwtGrantedAuthoritiesConverter(roles);
 
         return http
-            .sessionManagement(s -> s.sessionCreationPolicy(
-                SessionCreationPolicy.STATELESS))
-            .csrf(c -> c.ignoringRequestMatchers("/api/**"))
+            .sessionManagement(session ->
+                session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
+            )
+            .csrf(csrf -> csrf.ignoringRequestMatchers("/api/**"))
             .authorizeHttpRequests(auth -> auth
-            		.requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/register").permitAll()                .requestMatchers(HttpMethod.GET, "/api/lignes").permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/lignes").hasRole("BUS_ADMIN")
+                .requestMatchers(
+                    HttpMethod.POST, "/api/auth/login", "/api/auth/register"
+                ).permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/lignes").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/lignes")
+                    .hasRole("BUS_ADMIN")
+                .requestMatchers(HttpMethod.PUT, "/api/lignes/*")
+                    .hasRole("BUS_ADMIN")
+                .requestMatchers(HttpMethod.DELETE, "/api/lignes/*")
+                    .hasRole("BUS_ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/moi", "/api/lignes/*")
                     .authenticated()
-                .anyRequest().denyAll())
-            .oauth2ResourceServer(oauth -> oauth.jwt(jwt ->
-                jwt.jwtAuthenticationConverter(converter)))
+                .anyRequest().denyAll()
+            )
+            .oauth2ResourceServer(oauth ->
+                oauth.jwt(jwt -> jwt.jwtAuthenticationConverter(converter))
+            )
             .build();
     }
 }
