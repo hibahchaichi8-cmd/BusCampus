@@ -1,0 +1,15 @@
+﻿
+**/build/
+/android/.gradle/
+/android/.kotlin/
+/android/.idea/
+local.properties
+*.jks
+*.keystore
+/backend/target/
+/backend/data/
+*.mv.db
+*.trace.db
+*.launch
+.env
+.env.*
